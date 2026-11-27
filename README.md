@@ -51,3 +51,7 @@ the timeout, so agents don't need to poll.
   is machine-readable; stderr is merged into the same stream.
 - Signals go to the whole process group.
 - If the daemon dies, jobs get SIGHUP when their PTY closes.
+
+## Use cases
+
+See [USE_CASES.md](USE_CASES.md) for the jobs this is meant to wrap: a long command an agent should not poll, a prompt that needs an answer, several jobs at once, and a job that outlives the conversation.
