@@ -55,3 +55,9 @@ the timeout, so agents don't need to poll.
 ## Use cases
 
 See [USE_CASES.md](USE_CASES.md) for the jobs this is meant to wrap: a long command an agent should not poll, a prompt that needs an answer, several jobs at once, and a job that outlives the conversation.
+
+## Tests
+
+```
+python -m unittest discover -s tests
+```
