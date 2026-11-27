@@ -132,3 +132,9 @@ Pass a hint when the program will not print a counter. `migrates ~1200 rows` or 
 ```bash
 python -m unittest discover -s tests
 ```
+
+## License
+
+GNU General Public License v2. This repository is Scrypted’s GPLv2 Community Release of hig. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+Copyright © 2026 Scrypted. Author: Tim Cotten (tcotten@scrypted.ai).
