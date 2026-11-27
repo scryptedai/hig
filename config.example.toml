@@ -1,0 +1,43 @@
+# ~/.config/hig/config.toml   (or point HIG_CONFIG at it)
+
+socket = "~/.hig/hig.sock"
+buffer_bytes = 4_000_000
+
+[progress]
+stale_after = 20     # seconds without explicit/heuristic progress before the model is asked
+min_interval = 15    # minimum seconds between model calls per job
+stall_after = 120    # no-model fallback: this much silence + idle CPU counts as stalled
+
+# Default hooks for every job (per-job hooks override these).
+# url: POSTed a JSON payload.  cmd: run with the payload on stdin and PW_EVENT/PW_JOB/PW_EXIT_CODE set.
+# [hooks.on_exit]
+# url = "http://127.0.0.1:9000/hig"
+# [hooks.on_attention]
+# cmd = "notify-send hig \"$PW_JOB needs attention\""
+
+[decider]
+backend = "kev"      # none | kev | strands | jev | systemone | sage
+
+# --- System One family (POST /v1/systemone) ---------------------------------
+[decider.kev]        # python -m kev.serve --run jaredpalmer/kev-4b --port 8009
+base_url = "http://127.0.0.1:8009"
+model = "kev-latest"
+max_state_chars = 24000   # Kev 0.8B/4B/9B are validated to ~8k tokens; raise for Kev-27B
+
+[decider.strands]    # wherever you serve Strands Decider; check /v1/models for the name
+base_url = "http://127.0.0.1:8010"
+model = "CHANGE-ME"
+
+[decider.jev]        # TypeSafe hosted
+base_url = "CHANGE-ME"     # from TypeSafe's API docs
+model = "jev-latest"
+api_key_env = "TYPESAFE_API_KEY"
+
+[decider.systemone]  # any other compatible server (Open-Jev, a Modal-deployed Kev, ...)
+base_url = "http://127.0.0.1:8011"
+model = "CHANGE-ME"
+
+# --- Levanto Sage (pip install levanto) -------------------------------------
+[decider.sage]
+api_key_env = "LEVANTO_API_KEY"
+# base_url = "https://sage.levanto.ai"
