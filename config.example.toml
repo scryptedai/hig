@@ -1,4 +1,5 @@
 # ~/.config/hig/config.toml   (or point HIG_CONFIG at it)
+# `hig setup` writes a working file. This one lists every backend.
 
 socket = "~/.hig/hig.sock"
 buffer_bytes = 4_000_000

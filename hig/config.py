@@ -4,7 +4,10 @@ import os
 import tomllib
 from pathlib import Path
 
-CONFIG_PATH = Path(os.environ.get("HIG_CONFIG", "~/.config/hig/config.toml")).expanduser()
+
+def config_path() -> Path:
+    """Config file path. HIG_CONFIG wins; otherwise ~/.config/hig/config.toml."""
+    return Path(os.environ.get("HIG_CONFIG", "~/.config/hig/config.toml")).expanduser()
 
 DEFAULTS = {
     "socket": "~/.hig/hig.sock",
@@ -27,7 +30,8 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
-def load_config(path: Path = CONFIG_PATH) -> dict:
+def load_config(path: Path | None = None) -> dict:
+    path = config_path() if path is None else path
     cfg = DEFAULTS
     if path.exists():
         cfg = _merge(DEFAULTS, tomllib.loads(path.read_text()))

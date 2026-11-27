@@ -1,0 +1,219 @@
+.TH HIG 1 "November 2026" "hig 0.1.0" "User Commands"
+.SH NAME
+hig \- how's it going?
+.SH SYNOPSIS
+.B hig
+.RI [ command ]
+.RI [ options ]
+.PP
+.B hig
+.B run
+.RB [ \-\-hint
+.IR text ]
+.RB [ \-\-watch
+.IR seconds ]
+.RB [ \-\-no\-pty ]
+.B \-\-
+.I command
+.RI [ args ]
+.PP
+.B hig
+.B wait
+.I job
+.RB [ \-\-until
+.BR exit | attention | output ]
+.SH DESCRIPTION
+.B hig
+wraps a process and answers how it is going.
+Each job gets a Unix socket, a one-line summary, and a hook when it exits or needs a person.
+The daemon starts on the first command that needs it.
+.PP
+With no arguments,
+.B hig
+lists every job.
+.B hig
+.I JOB
+is
+.BR "hig status" .
+.B hig help
+and
+.B hig help
+.I command
+show the same text as
+.BR \-\-help .
+.SH COMMANDS
+.TP
+.B daemon
+Run the daemon in the foreground.
+.TP
+.B setup
+Write
+.IR ~/.config/hig/config.toml .
+In a terminal it asks which decision model to use.
+With no terminal and no flags it writes a config that uses no model.
+An existing file is kept unless
+.B \-\-force
+is given.
+.B \-\-json
+prints one object and does not prompt.
+The API key is read from the environment named by
+.BR \-\-api\-key\-env ;
+it is not written into the file.
+.TP
+.B doctor
+Check the config, whether a required key is set, and whether the daemon is up.
+It does not start the daemon.
+.B \-\-json
+prints one object.
+.TP
+.BI "run \-\- " command
+Start
+.I command
+and print its job id, pid, and socket as JSON.
+.B \-\-hint
+is one sentence on what the command should accomplish.
+.B \-\-watch
+is how often, in seconds, to look for attention (default 30; 0 disables the check).
+.B \-\-notify
+is a URL that receives JSON on exit and on attention.
+.B \-\-on\-exit
+is a shell command run at those same times, with the JSON on stdin.
+.B \-\-no\-pty
+uses a pipe instead of a terminal, for machine-readable stdout.
+Password prompts need the default terminal.
+.TP
+.BI "status " job
+Print the one-line summary.
+.B \-v
+prints the full JSON.
+.B \-\-infer
+is
+.BR auto ,
+.BR always ,
+or
+.BR never .
+.B auto
+asks the decision model only after the command's own progress has gone stale.
+.TP
+.BI "tail " job
+Print the job's output, with ANSI stripped.
+.B \-f
+follows until the job exits.
+.TP
+.BI "wait " job
+Block until the condition in
+.B \-\-until
+is met, or
+.B \-\-timeout
+seconds pass (default 300).
+.B exit
+waits for the process to end.
+.B attention
+returns on exit, on a stall, on a failure, or when the job is waiting for input.
+.B output
+returns when new output arrives.
+On timeout the exit status is 124.
+Otherwise it is the job's exit code.
+.TP
+.BI "input " job " " text
+Type
+.I text
+into the job, followed by a newline.
+.TP
+.BI "kill " job
+Send a signal to the job's whole process group.
+.B \-\-signal
+is the name without the SIG prefix (default TERM).
+.TP
+.B ls
+List every job. This is what a bare
+.B hig
+does.
+.SH PROGRESS
+The cheapest reading that is still fresh wins.
+Explicit JSON fields
+.RI ( progress ,
+.IR percent ,
+.I done
+/
+.IR total )
+come first, then percentages,
+.I x/y
+counters, and tqdm bars.
+A decision model is asked only when those have gone stale.
+It sees the output tail, the hint, and process signals, and answers phase, a five-level progress scale, whether the job wants input, and whether it is failing.
+.PP
+With a model configured, attention means waiting for input, stalled, or failing.
+With no model, attention is silence past
+.I stall_after
+together with idle CPU.
+.SH ENVIRONMENT
+.TP
+.B HIG_CONFIG
+Config file. The default is
+.IR ~/.config/hig/config.toml .
+.TP
+.B HIG_SOCKET
+Control socket for this command, overriding the config.
+.TP
+.B LEVANTO_API_KEY
+Key for Levanto Sage when the config names that variable.
+Sage is configured as a System One server at
+.IR https://api.levanto.ai ,
+model
+.IR sage-latest .
+.TP
+.B TYPESAFE_API_KEY
+Key for a hosted Jev server when the config names that variable.
+.TP
+.BR PW_EVENT ,\  PW_JOB ,\  PW_EXIT_CODE
+Set for a hook command.
+.B PW_EVENT
+is
+.I on_exit
+or
+.IR on_attention .
+The JSON payload is on stdin.
+.SH FILES
+.TP
+.I ~/.config/hig/config.toml
+Config written by
+.BR "hig setup" .
+.I config.example.toml
+in the source tree lists every backend.
+.TP
+.I ~/.hig/hig.sock
+Control socket.
+.TP
+.I ~/.hig/jobs/<job>.sock
+Per-job socket. It speaks the same newline-delimited JSON-RPC as the control socket, with the job id implied.
+.B run
+is only accepted on the control socket.
+.TP
+.I ~/.hig/daemon.log
+Log of a daemon started in the background.
+.SH EXAMPLES
+.EX
+hig setup
+hig run --hint "migrates ~1200 rows, usually a few minutes" -- ./migrate.sh
+hig wait JOB --until attention
+hig
+hig JOB -v
+hig input JOB yes
+hig kill JOB
+.EE
+.SH "EXIT STATUS"
+.B wait
+returns 124 on timeout, and otherwise the job's exit code.
+.B doctor
+returns 1 when the config cannot start the daemon.
+.B setup
+returns 2 when the backend arguments are incomplete.
+Other commands return 0, or 1 if the daemon cannot be reached.
+.SH "SEE ALSO"
+.I README.md
+and
+.I USE_CASES.md
+in the source tree.
+Agents follow
+.IR .cursor/skills/hig/SKILL.md .

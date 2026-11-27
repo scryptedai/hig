@@ -10,6 +10,8 @@
   hig input JOB TEXT
   hig kill JOB [--signal TERM]
   hig ls
+  hig setup [--backend none|kev|strands|jev|systemone|sage] [--json]
+  hig doctor [--json]
 """
 from __future__ import annotations
 
@@ -19,13 +21,71 @@ import json
 import sys
 
 from .client import call, ensure_daemon
+from .setup_flow import Setup, format_doctor, format_setup, write_setup, doctor as run_doctor
 
 
 def _print(obj):
     print(json.dumps(obj, indent=2, default=str))
 
 
+def _ask(prompt: str, default: str | None = None) -> str:
+    shown = f" [{default}]" if default else ""
+    print(f"{prompt}{shown}: ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = input().strip()
+    except EOFError:
+        answer = ""
+    return answer or (default or "")
+
+
+def _setup(a) -> int:
+    """Write a config. No terminal and no flags means backend none, which runs as-is."""
+    from .setup_flow import BACKENDS, BACKEND_FIELDS
+
+    backend = a.backend
+    if backend is None:
+        if sys.stdin.isatty() and not a.json:
+            backend = _ask("Decision model (none, kev, strands, jev, systemone, sage)", "none")
+        else:
+            backend = "none"
+    backend = backend.strip().lower()
+    fields = BACKEND_FIELDS.get(backend, {})
+    base_url, model, key_env = a.base_url, a.model, a.api_key_env
+    interactive = sys.stdin.isatty() and not a.json and backend != "none"
+    if interactive:
+        if base_url is None and "base_url" in fields:
+            base_url = _ask("Base URL", fields.get("base_url") or "")
+        if model is None and "model" in fields:
+            model = _ask("Model name", fields.get("model") or "")
+        if key_env is None and fields.get("api_key_env"):
+            key_env = _ask("Environment variable that holds the API key", fields["api_key_env"])
+    try:
+        result = write_setup(Setup(backend, base_url, model, key_env), force=a.force)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        print("Backends: " + ", ".join(BACKENDS), file=sys.stderr)
+        return 2
+    if a.json:
+        print(json.dumps(result))
+    else:
+        print(format_setup(result))
+    return 0
+
+
+def _doctor(a) -> int:
+    result = run_doctor()
+    if a.json:
+        print(json.dumps(result))
+    else:
+        print(format_doctor(result))
+    return 0 if result["ok"] else 1
+
+
 async def _main(a):
+    if a.cmd == "setup":
+        return _setup(a)
+    if a.cmd == "doctor":
+        return _doctor(a)
     if a.cmd == "daemon":
         from .daemon import main
         return main()
@@ -73,42 +133,84 @@ async def _main(a):
             print(f"{s['job']}  {s['summary']:<50}  {' '.join(s['argv'])[:60]}")
 
 
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="hig",
+        description="hig - how's it going? Wrap a process and ask how it is going.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "With no arguments, list every job. hig JOB is hig status JOB.\n"
+            "hig help and hig help COMMAND show this text. The manual is man hig."
+        ),
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
+
+    sub.add_parser("daemon", help="run the daemon in the foreground")
+
+    setup = sub.add_parser("setup", help="write ~/.config/hig/config.toml")
+    setup.add_argument("--backend", choices=["none", "kev", "strands", "jev", "systemone", "sage"],
+                       help="decision model. none uses the command's own output")
+    setup.add_argument("--base-url", help="model server, for kev, strands, jev, or systemone")
+    setup.add_argument("--model", help="model name on that server")
+    setup.add_argument("--api-key-env",
+                       help="env var that holds the key; the key is not written to the file")
+    setup.add_argument("--force", action="store_true", help="replace an existing config")
+    setup.add_argument("--json", action="store_true", help="print one JSON object and do not prompt")
+
+    doctor = sub.add_parser("doctor", help="check config, keys, and whether the daemon is up")
+    doctor.add_argument("--json", action="store_true", help="print one JSON object")
+
+    run = sub.add_parser("run", help="start a command and return its job id")
+    run.add_argument("--hint", help="one sentence on what the command should accomplish")
+    run.add_argument("--notify", help="URL to POST on exit and on attention")
+    run.add_argument("--on-exit", help="shell command run on exit and on attention; JSON on stdin")
+    run.add_argument("--watch", type=float, default=30, metavar="SECONDS",
+                     help="how often to check for attention (default 30; 0 disables)")
+    run.add_argument("--no-pty", action="store_true",
+                     help="pipe stdout instead of a terminal; use for machine-readable output")
+    run.add_argument("argv", nargs=argparse.REMAINDER, metavar="-- COMMAND",
+                     help="the command to run; pass it after --")
+
+    status = sub.add_parser("status", help="print one job's summary")
+    status.add_argument("job", help="job id")
+    status.add_argument("--infer", default="auto", choices=["auto", "always", "never"],
+                        help="when to ask the decision model (default auto)")
+    status.add_argument("-v", "--verbose", action="store_true", help="print the full status JSON")
+
+    tail = sub.add_parser("tail", help="print a job's output")
+    tail.add_argument("job", help="job id")
+    tail.add_argument("-f", "--follow", action="store_true", help="keep printing as output arrives")
+
+    wait = sub.add_parser("wait", help="block until the job exits, needs attention, or prints")
+    wait.add_argument("job", help="job id")
+    wait.add_argument("--timeout", type=float, default=300, metavar="SECONDS",
+                      help="give up after this many seconds (default 300); exit status 124")
+    wait.add_argument("--until", default="exit", choices=["exit", "attention", "output"],
+                      help="exit, attention (exit, stall, failure, or a prompt), or output")
+
+    inp = sub.add_parser("input", help="type a line into the job")
+    inp.add_argument("job", help="job id")
+    inp.add_argument("text", help="text to send; a newline is added")
+
+    kill = sub.add_parser("kill", help="signal the job's whole process group")
+    kill.add_argument("job", help="job id")
+    kill.add_argument("--signal", default="TERM", help="signal name without SIG (default TERM)")
+
+    sub.add_parser("ls", help="list every job")
+    return ap
+
+
 def main():
-    commands = {"daemon", "run", "status", "tail", "wait", "input", "kill", "ls", "-h", "--help"}
+    commands = {"daemon", "run", "status", "tail", "wait", "input", "kill", "ls",
+                "setup", "doctor", "help", "-h", "--help"}
     args = sys.argv[1:]
+    if args and args[0] == "help":
+        args = (args[1:] + ["--help"]) if len(args) > 1 else ["--help"]
     if not args:
         args = ["ls"]                      # bare `hig`: how's everything going?
     elif args[0] not in commands:
         args = ["status", *args]           # `hig <job>`: how's that one going?
-    ap = argparse.ArgumentParser(prog="hig", description="how's it going?")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("daemon")
-    r = sub.add_parser("run")
-    r.add_argument("--hint")
-    r.add_argument("--notify", help="URL to POST on exit/attention")
-    r.add_argument("--on-exit", help="shell command run on exit/attention (payload on stdin)")
-    r.add_argument("--watch", type=float, default=30)
-    r.add_argument("--no-pty", action="store_true")
-    r.add_argument("argv", nargs=argparse.REMAINDER)
-    s = sub.add_parser("status")
-    s.add_argument("job")
-    s.add_argument("--infer", default="auto", choices=["auto", "always", "never"])
-    s.add_argument("-v", "--verbose", action="store_true", help="full status JSON")
-    t = sub.add_parser("tail")
-    t.add_argument("job")
-    t.add_argument("-f", "--follow", action="store_true")
-    w = sub.add_parser("wait")
-    w.add_argument("job")
-    w.add_argument("--timeout", type=float, default=300)
-    w.add_argument("--until", default="exit", choices=["exit", "attention", "output"])
-    i = sub.add_parser("input")
-    i.add_argument("job")
-    i.add_argument("text")
-    k = sub.add_parser("kill")
-    k.add_argument("job")
-    k.add_argument("--signal", default="TERM")
-    sub.add_parser("ls")
-    sys.exit(asyncio.run(_main(ap.parse_args(args))) or 0)
+    sys.exit(asyncio.run(_main(_parser().parse_args(args))) or 0)
 
 
 if __name__ == "__main__":
