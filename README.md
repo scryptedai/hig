@@ -73,6 +73,8 @@ Several jobs, one board:
 hig
 ```
 
+`hig history` is the last 20 finished jobs. `hig history <job>` is the last 40 lines from before it exited, and the entry ends with hig's report. If the process printed nothing, the entry is that report. When it is writing a log file, `hig` and `hig history` name the path. When the log is the process output, they say `log: this output`.
+
 Any program on this machine can ask the job socket. `run` stays on the control socket, `~/.hig/hig.sock`.
 
 ```bash
@@ -103,7 +105,7 @@ A command that already runs in the foreground and returns once was already a sin
 
 Sized against a heavy month of about 500 million coding-agent tokens, a handful of long commands and a few check-ins each is on the order of 30 million input tokens that stay out of the conversation. Each extra long command a day is about 4 million tokens a month. File reads, edits, and ordinary turns are untouched.
 
-Register `hig-mcp` as a stdio server. The tools are `run_process`, `process_status`, `process_output`, `wait_process`, `send_input`, `stop_process`, and `list_processes`. `wait_process` is the one to call. Polling `process_status` in a loop spends the tokens hig exists to save.
+Register `hig-mcp` as a stdio server. The tools are `run_process`, `process_status`, `process_output`, `wait_process`, `send_input`, `stop_process`, `list_processes`, and `process_history`. `wait_process` is the one to call. `process_history` is the finished job, its last lines, and the log path. Polling `process_status` in a loop spends the tokens hig exists to save.
 
 Agents load [.cursor/skills/hig/SKILL.md](.cursor/skills/hig/SKILL.md). It says to wait, and to read the log only when the job failed or is asking a question.
 

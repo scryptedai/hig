@@ -26,6 +26,8 @@ hig \- how's it going?
 .B hig
 wraps a process and answers how it is going.
 Each job gets a Unix socket, a one-line summary, and a hook when it exits or needs a person.
+Finished jobs stay in a short history, with the output from just before exit
+and the path of any log the process was writing.
 The daemon starts on the first command that needs it.
 .PP
 With no arguments,
@@ -129,6 +131,26 @@ is the name without the SIG prefix (default TERM).
 List every job. This is what a bare
 .B hig
 does.
+When a job is writing a log file, the line names the path.
+.I "log: this output"
+means the log is the job's own output.
+.TP
+.B history
+List the last 20 finished jobs. The number kept is
+.I history.keep
+in the config.
+.TP
+.BI "history " job
+The last 40 lines of output from just before exit
+.RI ( history.tail_lines ),
+then hig's report.
+The report is the last line.
+When the process wrote a log file, the line above the report names the path.
+When the log is the process output, that line says
+.IR "log: this output" .
+With no output, the entry is the report.
+.B \-\-json
+prints the stored record.
 .SH PROGRESS
 The cheapest reading that is still fresh wins.
 Explicit JSON fields
@@ -192,6 +214,13 @@ is only accepted on the control socket.
 .TP
 .I ~/.hig/daemon.log
 Log of a daemon started in the background.
+.TP
+.I ~/.hig/history.json
+The last finished jobs, the pre-exit tail, and any log paths.
+.I history.keep
+and
+.I history.tail_lines
+in the config set how many jobs and how many lines.
 .SH EXAMPLES
 .EX
 hig setup
@@ -199,6 +228,8 @@ hig run --hint "migrates ~1200 rows, usually a few minutes" -- ./migrate.sh
 hig wait JOB --until attention
 hig
 hig JOB -v
+hig history
+hig history JOB
 hig input JOB yes
 hig kill JOB
 .EE

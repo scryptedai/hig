@@ -28,8 +28,9 @@ hig wait <job> --until attention
 Then:
 
 - Exit 0: done. Do not read the log.
-- Attention or a non-zero exit: `hig tail <job>` once, or `hig <job> -v`. If it is waiting for input, `hig input <job> "the answer"`.
-- Several jobs: `hig` with no arguments. Do not open a terminal file per job.
+- Attention or a non-zero exit: `hig history <job>`. That is the last lines before exit, and it ends with hig's report. If the process has a log file, the report names the path. If the log is the process output, it says `log: this output`. Do not search the filesystem for a log. If it is waiting for input, `hig input <job> "the answer"`.
+- While it is running, `hig` with no arguments lists every job and names a log the same way.
+- Several jobs: that one list. Do not open a terminal file per job.
 
 Use `--no-pty` when stdout must stay machine-readable. Leave the PTY on for password prompts and other questions.
 
@@ -38,8 +39,9 @@ Use `--no-pty` when stdout must stay machine-readable. Leave the PTY on for pass
 - Poll `hig status`, `process_status`, or a terminal file on a timer.
 - Pipe the command through `tail` to see if it is still moving.
 - Paste a successful build log into the conversation.
+- Search the tree or the disk for a log file. `hig` and `hig history` already name it.
 
-`wait_process` is the same wait over MCP (`hig-mcp`). The other tools are `run_process`, `process_status`, `process_output`, `send_input`, `stop_process`, and `list_processes`.
+`wait_process` is the same wait over MCP (`hig-mcp`). The other tools are `run_process`, `process_status`, `process_output`, `send_input`, `stop_process`, `list_processes`, and `process_history`.
 
 ## Setup
 

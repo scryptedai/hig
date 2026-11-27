@@ -6,7 +6,7 @@ JSON-RPC: {"id": 1, "method": "status", "params": {...}}  ->  {"id": 1, "result"
   control socket  ~/.hig/hig.sock      all methods, pass "job" in params
   job socket      ~/.hig/jobs/<id>.sock     same methods, "job" is implied
 
-Methods: ping, run, list, status, output, wait, input, signal, forget
+Methods: ping, run, list, status, output, wait, input, signal, forget, history
 """
 from __future__ import annotations
 
@@ -27,6 +27,10 @@ import httpx
 
 from .config import load_config
 from .deciders import build_decider
+from .history import History, history_file, history_settings
+from .logs import (
+    classify, declared_logs, last_lines, logs_from_open_files, logs_in_text,
+)
 from .progress import ProgressTracker, build_state, clean_text, infer_with_model
 
 try:
@@ -64,6 +68,8 @@ class Job:
         self.inference: dict | None = None
         self._infer_lock = asyncio.Lock()
         self.attention_reason: str | None = None
+        self.log_files: list[str] = []
+        self._output_is_log = False
         self.socket_path = str(Path(daemon.cfg["jobs_dir"]) / f"{jid}.sock")
         self.server: asyncio.base_events.Server | None = None
         self._tasks: list[asyncio.Task] = []
@@ -74,6 +80,7 @@ class Job:
 
     # --- lifecycle -------------------------------------------------------
     async def start(self):
+        self._seed_logs()
         env = {**os.environ, "PYTHONUNBUFFERED": "1", **(self.env or {})}
         if self.use_pty:
             master, slave = pty.openpty()
@@ -152,12 +159,56 @@ class Job:
         self.done.set()
         self.attention.set()
         self._kick()
-        await self.d.fire_hook(self, "on_exit", await self.status(infer="never"))
+        status = await self.status(infer="never")
+        self.d.remember(self, status)
+        await self.d.fire_hook(self, "on_exit", status)
+
+    def _seed_logs(self):
+        env = {**os.environ, **(self.env or {})}
+        paths, on_output = declared_logs(self.argv, env, self.cwd)
+        self._add_logs(paths)
+        self._output_is_log = self._output_is_log or on_output
+
+    def _add_logs(self, paths: list[str]):
+        for path in paths:
+            if path not in self.log_files:
+                self.log_files.append(path)
+
+    def _note_open_logs(self):
+        if not psutil or not self.proc or not self.proc.pid:
+            return
+        try:
+            root = psutil.Process(self.proc.pid)
+            procs = [root] + root.children(recursive=True)
+        except (psutil.Error, OSError):
+            return
+        found: list[str] = []
+        for proc in procs:
+            try:
+                found.extend(logs_from_open_files(proc.open_files()))
+            except (psutil.Error, OSError):
+                pass
+        self._add_logs(found)
+
+    def log_view(self, text: str | None = None) -> dict:
+        """File logs found so far, or the fact that the log is the job's own output."""
+        if text is None:
+            text = self.tail_text(8000)
+        cwd = self.cwd or os.getcwd()
+        mentioned, on_output = logs_in_text(text, cwd)
+        self._add_logs(mentioned)
+        self._output_is_log = self._output_is_log or on_output
+        logs, source = classify(self.log_files, self._output_is_log)
+        return {"logs": logs, "log_source": source}
 
     async def _sampler(self):
+        ticks = 0
         while self.running:
-            self._sample()
-            await asyncio.sleep(5)
+            self._note_open_logs()
+            if ticks % 5 == 0:
+                self._sample()
+            ticks += 1
+            await asyncio.sleep(1)
 
     def _sample(self):
         if not psutil or not self.proc:
@@ -165,7 +216,7 @@ class Job:
         try:
             root = psutil.Process(self.proc.pid)
             procs = [root] + root.children(recursive=True)
-        except psutil.Error:
+        except (psutil.Error, OSError):
             return
         cpu = rss = written = 0.0
         for p in procs:
@@ -247,7 +298,7 @@ class Job:
             "idle_for": round(now - self.last_output, 1),
             "output_end": self.base + len(self.buf),
             "progress": snap, "process": self.stats, "attention": self.attention_reason,
-            "socket": self.socket_path,
+            "socket": self.socket_path, **self.log_view(),
         }
         if self.inference:
             st["model"] = {**self.inference, "age": round(now - self.inference["at"], 1)}
@@ -358,6 +409,8 @@ class Daemon:
             return await self.run(p)
         if method == "list":
             return [await j.status(infer="never") for j in self.jobs.values()]
+        if method == "history":
+            return self._history(p)
         job = self._job(p, bound)
         if method == "status":
             return await job.status(p.get("infer", "auto"))
@@ -415,6 +468,39 @@ class Daemon:
             except asyncio.TimeoutError:
                 timed_out = True
         return {"timed_out": timed_out, "status": await job.status(p.get("infer", "auto"))}
+
+    def remember(self, job: Job, status: dict):
+        try:
+            keep, tail_lines = history_settings(self.cfg)
+            text = clean_text(bytes(job.buf[-65536:]).decode("utf-8", "replace"))
+            view = job.log_view(text)
+            status["logs"] = view["logs"]
+            status["log_source"] = view["log_source"]
+            History(history_file(self.cfg), keep).append({
+                "job": job.id,
+                "argv": job.argv,
+                "hint": job.hint,
+                "cwd": job.cwd,
+                "started": job.started,
+                "ended": job.ended,
+                "exit_code": job.exit_code,
+                "elapsed": status.get("elapsed"),
+                "summary": status.get("summary"),
+                "tail": last_lines(text, tail_lines),
+                "logs": view["logs"],
+                "log_source": view["log_source"],
+            })
+        except Exception as e:
+            log.warning("history for job %s failed: %s", job.id, e)
+
+    def _history(self, p: dict):
+        keep, _ = history_settings(self.cfg)
+        store = History(history_file(self.cfg), keep)
+        job = p.get("job")
+        if job:
+            return store.get(job)
+        n = p.get("n")
+        return store.list(None if n is None else int(n))
 
     async def fire_hook(self, job: Job, name: str, payload: dict):
         hook = job.hooks.get(name)

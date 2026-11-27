@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import shlex
 import tempfile
 import time
@@ -8,6 +9,8 @@ from pathlib import Path
 
 from hig.deciders import Answer
 from hig.daemon import Daemon
+from hig.history import History, history_file
+from hig.logs import format_history_entry
 
 
 class ScriptedDecider:
@@ -170,6 +173,46 @@ class DaemonTests(unittest.IsolatedAsyncioTestCase):
         result = await self.daemon.wait(job, {"until": "exit", "timeout": 3, "infer": "never"})
         self.assertEqual(result["status"]["exit_code"], -15)
         self.assertIn("signal 15", result["status"]["summary"])
+
+    async def test_history_keeps_a_quiet_exit_and_a_log_file(self):
+        quiet = await self._run(["python3", "-c", "import time; time.sleep(0.05)"])
+        await self.daemon.wait(quiet, {"until": "exit", "timeout": 5, "infer": "never"})
+
+        log_path = Path(self.tmp.name) / "app.log"
+        script = (
+            "import sys, time\n"
+            "p = sys.argv[1]\n"
+            "f = open(p, 'w')\n"
+            "f.write('stored\\n')\n"
+            "f.flush()\n"
+            "print('hello from the job', flush=True)\n"
+            "print('INFO serving', flush=True)\n"
+            "print('logging to ' + p, flush=True)\n"
+            "time.sleep(1.5)\n"
+        )
+        noisy = await self._run(["python3", "-c", script, str(log_path)])
+        result = await self.daemon.wait(noisy, {"until": "exit", "timeout": 5, "infer": "never"})
+        self.assertEqual(result["status"]["exit_code"], 0)
+        real_log = os.path.realpath(log_path)
+        self.assertEqual(result["status"]["logs"], [real_log])
+
+        store = History(history_file(self.daemon.cfg), keep=20)
+        rows = {row["job"]: row for row in store.load()}
+        self.assertEqual(rows[quiet.id]["tail"], "")
+        self.assertIn("code 0", rows[quiet.id]["summary"])
+        quiet_text = format_history_entry(rows[quiet.id])
+        self.assertTrue(quiet_text.rstrip().endswith(rows[quiet.id]["summary"]))
+
+        self.assertIn("hello from the job", rows[noisy.id]["tail"])
+        self.assertEqual(rows[noisy.id]["logs"], [real_log])
+        shown = format_history_entry(rows[noisy.id])
+        self.assertLess(shown.index("hello from the job"), shown.index(rows[noisy.id]["summary"]))
+        self.assertTrue(shown.rstrip().endswith(rows[noisy.id]["summary"]))
+        self.assertIn(f"log: {real_log}", shown)
+
+        listed = await self.daemon.dispatch("list", {}, None)
+        noisy_row = next(row for row in listed if row["job"] == noisy.id)
+        self.assertEqual(noisy_row["logs"], [real_log])
 
 
 if __name__ == "__main__":

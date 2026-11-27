@@ -78,8 +78,27 @@ async def stop_process(job: str, signal: str = "TERM") -> dict:
 
 @mcp.tool()
 async def list_processes() -> list:
-    """All jobs this daemon knows about, without calling the decision model."""
+    """All jobs this daemon knows about, without calling the decision model.
+
+    When a job is writing a log file, `logs` names it. `log_source` is `file`, `output`
+    (the log is the job's own output), or `none`.
+    """
     return await _call("list", {})
+
+
+@mcp.tool()
+async def process_history(job: str | None = None, n: int | None = None) -> dict | list:
+    """Recent finished jobs. With a job id, the last lines before exit and hig's report.
+
+    The report is the end of the record. `logs` is where the process wrote its log file.
+    `log_source` `output` means those lines are the log. Do not search the filesystem.
+    """
+    params: dict = {}
+    if job:
+        params["job"] = job
+    if n is not None:
+        params["n"] = n
+    return await _call("history", params)
 
 
 def main():

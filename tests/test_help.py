@@ -16,7 +16,7 @@ class HelpTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         text = proc.stdout
         self.assertIn("how's it going?", text)
-        for name in ("setup", "doctor", "run", "wait", "tail", "input", "kill"):
+        for name in ("setup", "doctor", "run", "wait", "tail", "input", "kill", "history"):
             self.assertIn(name, text)
         self.assertIn("man hig", text)
 

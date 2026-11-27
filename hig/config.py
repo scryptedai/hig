@@ -20,6 +20,10 @@ DEFAULTS = {
     },
     "decider": {"backend": "none"},
     "hooks": {},                   # default on_exit / on_attention for every job
+    "history": {
+        "keep": 20,                # finished jobs remembered after they leave the board
+        "tail_lines": 40,          # lines of output kept from just before exit
+    },
 }
 
 

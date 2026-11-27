@@ -10,6 +10,7 @@
   hig input JOB TEXT
   hig kill JOB [--signal TERM]
   hig ls
+  hig history [JOB]
   hig setup [--backend none|kev|strands|jev|systemone|sage] [--json]
   hig doctor [--json]
 """
@@ -21,6 +22,7 @@ import json
 import sys
 
 from .client import call, ensure_daemon
+from .logs import format_history_entry, format_history_list, log_note
 from .setup_flow import Setup, format_doctor, format_setup, write_setup, doctor as run_doctor
 
 
@@ -102,6 +104,9 @@ async def _main(a):
             _print(st)
         else:
             print(st["summary"])
+            note = log_note(st.get("logs") or [], st.get("log_source") or "none")
+            if note:
+                print(note)
             if st["state"] == "running" and st["progress"]:
                 print(f"  {st['progress']['detail']}")
     elif a.cmd == "tail":
@@ -130,7 +135,26 @@ async def _main(a):
         if not jobs:
             print("nothing running")
         for s in jobs:
-            print(f"{s['job']}  {s['summary']:<50}  {' '.join(s['argv'])[:60]}")
+            note = log_note(s.get("logs") or [], s.get("log_source") or "none")
+            extra = f"  {note}" if note else ""
+            print(f"{s['job']}  {s['summary']:<50}  {' '.join(s['argv'])[:60]}{extra}")
+    elif a.cmd == "history":
+        params = {}
+        if a.job:
+            params["job"] = a.job
+        if a.n is not None:
+            params["n"] = a.n
+        try:
+            result = await call("history", params)
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        if a.json:
+            _print(result)
+        elif a.job:
+            print(format_history_entry(result), end="")
+        else:
+            print(format_history_list(result))
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -197,12 +221,18 @@ def _parser() -> argparse.ArgumentParser:
     kill.add_argument("--signal", default="TERM", help="signal name without SIG (default TERM)")
 
     sub.add_parser("ls", help="list every job")
+
+    hist = sub.add_parser("history", help="recent finished jobs, their final output, and where the logs are")
+    hist.add_argument("job", nargs="?", help="job id; omit to list the recent jobs")
+    hist.add_argument("-n", type=int, default=None, metavar="N",
+                      help="how many recent jobs to list (default 20, the number kept)")
+    hist.add_argument("--json", action="store_true", help="print JSON")
     return ap
 
 
 def main():
     commands = {"daemon", "run", "status", "tail", "wait", "input", "kill", "ls",
-                "setup", "doctor", "help", "-h", "--help"}
+                "history", "setup", "doctor", "help", "-h", "--help"}
     args = sys.argv[1:]
     if args and args[0] == "help":
         args = (args[1:] + ["--help"]) if len(args) > 1 else ["--help"]

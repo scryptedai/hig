@@ -4,6 +4,10 @@
 socket = "~/.hig/hig.sock"
 buffer_bytes = 4_000_000
 
+[history]
+keep = 20         # finished jobs kept after they leave the live board
+tail_lines = 40   # lines of output saved from just before exit
+
 [progress]
 stale_after = 20     # seconds without explicit/heuristic progress before the model is asked
 min_interval = 15    # minimum seconds between model calls per job
